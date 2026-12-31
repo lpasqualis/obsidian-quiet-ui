@@ -6,7 +6,7 @@ import { DeviceStatus } from "./deviceStatus";
 
 // For tests run against the built main.js: each feature's check and act, as the plugin runs them.
 export { restoreSyncMode, whyNotRestore } from "./syncModeRestore";
-export { buildRecord, countTrash, deviceId, writeRecord, RECORD_PREFIX } from "./deviceStatus";
+export { buildRecord, countTrash, deviceId, DeviceStatus, writeRecord, RECORD_PREFIX } from "./deviceStatus";
 
 interface QuietUiSettings {
 	syncDot: boolean;

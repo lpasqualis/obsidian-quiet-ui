@@ -11,7 +11,7 @@ syncing after a fetch, and tells the vault's keeper how each device is doing:
 3. **LiveSync is turned back on after a fetch.** LiveSync's fetch leaves every sync trigger off; when the plugin
    finds exactly that, it sets Sync Mode back to LiveSync, so a new device keeps syncing without a trip to the
    settings.
-4. **The device reports its sync status.** Every 10 minutes the device writes to the LiveSync server when it was
+4. **The device reports its sync status.** As soon as it is up to date, and every 10 minutes, the device writes to the LiveSync server when it was
    last up to date, where deleted files go on it, and how many files its trash holds, so whoever keeps the vault can
    check every device without opening it.
 
@@ -74,7 +74,9 @@ leaves.
 
 ## The device's sync status
 
-Every 10 minutes (and 20 seconds after Obsidian starts) the plugin writes one small record to the LiveSync server:
+The plugin writes one small record to the LiveSync server the first time LiveSync reads up to date after Obsidian started, came
+back to the front or synced something (at most every 30 seconds), when Obsidian goes to the background with one still unwritten, and
+in any case 20 seconds after the start and every 10 minutes:
 the device name LiveSync knows it by, the platform, the plugin and LiveSync versions, when the record was written,
 when LiveSync last read "Up to date" on this device, where Obsidian puts a deleted file here, which of this plugin's
 switches are on, and how many files, notes and folders the vault's `.trash` folder holds. Counts only, never a file

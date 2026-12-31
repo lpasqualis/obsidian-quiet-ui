@@ -91,10 +91,76 @@ test("nothing is sent while LiveSync is not ready, or for a remote that is not C
 	assert.deepEqual(server.requests, []);
 });
 
+// ------------------------------------------------------------------------------------------- when it is written
+
+/** A device whose sync status can be set, on a server that takes everything; `puts` are the records it wrote. */
+function device(syncStatus) {
+	const a = app(trashOn(), { syncStatus }), puts = [];
+	server.answer = (req) => {
+		if (req.method === "GET") return { status: 404, json: {} };
+		puts.push(JSON.parse(req.body));
+		return { status: 201, json: {} };
+	};
+	const stats = a.plugins.plugins["obsidian-livesync"].core.services.replicator.replicationStatics.value;
+	return { d: new built.DeviceStatus(a, "1.3.0", () => ({})), puts, is: (s) => { stats.syncStatus = s; } };
+}
+const S = 1000;
+
+test("a phone opened for a few seconds tells that it is up to date, once, the moment the sync is through", async () => {
+	const { d, puts, is } = device("CONNECTED");
+	const t = Date.parse("2026-12-31T08:00:00Z");
+	await d.sample(t);
+	await d.sample(t + 2 * S);
+	assert.equal(puts.length, 0);
+	is("PAUSED");
+	await d.sample(t + 4 * S);
+	assert.deepEqual(puts.map((r) => [r.sync.state, r.upToDateAt]), [["idle", "2026-12-31T08:00:04.000Z"]]);
+	for (let n = 6; n < 120; n += 2) await d.sample(t + n * S);
+	assert.equal(puts.length, 1);
+});
+
+test("while he writes, every sync is told, but no more than twice a minute", async () => {
+	const { d, puts, is } = device("PAUSED");
+	for (let n = 0; n < 60; n += 2) {
+		is(n % 4 ? "CONNECTED" : "PAUSED");
+		await d.sample(n * S);
+	}
+	assert.equal(puts.length, 2);
+});
+
+test("what is still owed is written when Obsidian goes to the background, and coming back tells it anew", async () => {
+	const { d, puts, is } = device("PAUSED");
+	await d.sample(0);
+	is("CONNECTED");
+	await d.sample(2 * S);
+	is("PAUSED");
+	await d.sample(4 * S);                                   // too soon after the last one
+	assert.equal(puts.length, 1);
+	await d.turned(true, 5 * S);
+	assert.equal(puts.length, 2);
+	await d.turned(true, 6 * S);                             // nothing is owed
+	assert.equal(puts.length, 2);
+	await d.turned(false, 3600 * S);
+	await d.sample(3602 * S);
+	assert.equal(puts.length, 3);
+});
+
+test("a record the server did not take is written again", async () => {
+	const { d } = device("PAUSED");
+	let tries = 0;
+	server.answer = () => { tries += 1; throw new Error("offline"); };
+	await d.sample(0);
+	await d.sample(2 * S);
+	assert.equal(tries, 1);
+	await d.sample(30 * S);
+	assert.equal(tries, 2);
+});
+
 // ------------------------------------------------------------------------------------------- the switches
 
 test("the switch: on by default, off stops the report, on starts it again", async () => {
 	globalThis.window = { setTimeout: () => 1, clearTimeout: () => {}, setInterval: () => 2 };
+	globalThis.document = { visibilityState: "visible" };
 	const QuietUi = built.default;
 	const only = { syncDot: false, foldProperties: false, restoreSyncMode: false };
 	let p = new QuietUi(app(trashOn()), { ...only });

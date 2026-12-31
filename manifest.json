@@ -1,7 +1,7 @@
 {
 	"id": "quiet-ui",
 	"name": "Quiet UI",
-	"version": "1.2.0",
+	"version": "1.3.0",
 	"minAppVersion": "1.5.0",
 	"description": "Shows Self-hosted LiveSync's status as a small colored dot you tap to expand, opens every note with its Properties folded, turns LiveSync back on after a fetch, and reports the device's sync status to the server.",
 	"author": "Lorenzo Pasqualis",

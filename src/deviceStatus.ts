@@ -17,8 +17,11 @@ import { readSyncState } from "./syncState";
  * never reads it. It holds counts only, never a file name: a vault's trash can hold notes kept off the server on
  * purpose, and their names must not travel back to it.
  *
- * Every 30 seconds it reads LiveSync's state the way the status dot does and remembers the last time it read
- * "Up to date"; 20 seconds after Obsidian starts, and every 10 minutes after, it writes the record.
+ * Every 2 seconds it reads LiveSync's state the way the status dot does and remembers the last time it read
+ * "Up to date". It writes the record the first time it reads that after Obsidian started, came back to the front or
+ * synced something, so that a phone opened for a few seconds tells it too; at most every 30 seconds. What is still
+ * unwritten when Obsidian goes to the background is written then. Besides that, 20 seconds after the start and
+ * every 10 minutes, whatever the state is.
  */
 
 export const RECORD_PREFIX = "_local/quiet-ui-device-";
@@ -28,7 +31,8 @@ const UP_TO_DATE_KEY = "quiet-ui-up-to-date-at";
 const TRASH = ".trash";
 const FIRST_WRITE_MS = 20000;
 const WRITE_EVERY_MS = 600000;
-const SAMPLE_EVERY_MS = 30000;
+const SAMPLE_EVERY_MS = 2000;
+const WRITE_GAP_MS = 30000;
 
 export interface TrashCount {
 	files: number;
@@ -152,6 +156,9 @@ export async function writeRecord(app: App, record: Record<string, unknown>): Pr
 
 export class DeviceStatus extends Component {
 	private busy = false;
+	/** Whether something was synced, or may have been, since the last record that said "Up to date". */
+	private owed = true;
+	private triedAt = -Infinity;
 	lastWrite: { written: boolean; why: string } | null = null;
 
 	constructor(
@@ -167,21 +174,37 @@ export class DeviceStatus extends Component {
 			const first = window.setTimeout(() => void this.write(), FIRST_WRITE_MS);
 			this.register(() => window.clearTimeout(first));
 			this.registerInterval(window.setInterval(() => void this.write(), WRITE_EVERY_MS));
-			this.registerInterval(window.setInterval(() => this.sample(), SAMPLE_EVERY_MS));
+			this.registerInterval(window.setInterval(() => void this.sample(), SAMPLE_EVERY_MS));
+			this.registerDomEvent(document, "visibilitychange", () => void this.turned(document.visibilityState === "hidden"));
 		});
 	}
 
-	/** Remembers the last time LiveSync read "Up to date". */
-	private sample(): void {
-		if (readSyncState(this.app).state === "idle") this.app.saveLocalStorage(UP_TO_DATE_KEY, new Date().toISOString());
+	/** Remembers the last time LiveSync read "Up to date", and tells the server the first time after a sync. */
+	async sample(now = Date.now()): Promise<void> {
+		if (readSyncState(this.app).state !== "idle") {
+			this.owed = true;
+			return;
+		}
+		this.app.saveLocalStorage(UP_TO_DATE_KEY, new Date(now).toISOString());
+		if (this.owed && now - this.triedAt >= WRITE_GAP_MS) await this.write(now);
 	}
 
-	async write(): Promise<void> {
+	/** Obsidian went to the background (`away`), where nothing runs any more, or came back. */
+	async turned(away: boolean, now = Date.now()): Promise<void> {
+		if (!away) this.owed = true;
+		else if (this.owed) await this.write(now);
+	}
+
+	async write(now = Date.now()): Promise<void> {
 		if (this.busy) return;
 		this.busy = true;
+		this.triedAt = now;
 		try {
-			const record = await buildRecord(this.app, this.version, this.switches(), new Date());
+			const record = await buildRecord(this.app, this.version, this.switches(), new Date(now));
+			const tells = record.sync.state === "idle";
+			if (tells) this.owed = false; // what is synced while it is being written is owed again
 			this.lastWrite = await writeRecord(this.app, record);
+			if (tells && !this.lastWrite.written) this.owed = true;
 			if (!this.lastWrite.written) console.debug("quiet-ui: device status not written:", this.lastWrite.why);
 		} catch (e) {
 			console.error("quiet-ui: could not write the device status", e);
