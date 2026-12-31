@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { afterFetch, app, built, server } from "./harness.mjs";
 
+const S = 1000;
+
 /** A configured, ready LiveSync with live sync running. */
 function trashOn() {
 	return { ...afterFetch(), liveSync: true,
@@ -36,18 +38,33 @@ test("the trash is counted, never named", async () => {
 	assert.deepEqual((await built.countTrash(app(trashOn()))), { files: 0, notes: 0, folders: 0 });
 });
 
-test("last up to date: now when LiveSync reads up to date, otherwise the last time it did", async () => {
-	const storage = {};
-	let a = app(trashOn(), { syncStatus: "PAUSED", storage });
-	let rec = await built.buildRecord(a, "1.2.0", {}, new Date("2026-11-24T18:00:00Z"));
+test("last up to date: now when LiveSync reads up to date, otherwise the last time the server was told so", async () => {
+	const storage = { "quiet-ui-up-to-date-at": "2026-11-24T18:00:00.000Z" };
+	let rec = await built.buildRecord(app(trashOn(), { syncStatus: "PAUSED", storage }), "1.3.0", {}, new Date("2026-11-24T19:00:00Z"));
 	assert.equal(rec.sync.state, "idle");
-	assert.equal(rec.upToDateAt, "2026-11-24T18:00:00.000Z");
-	a = app(trashOn(), { syncStatus: "ERRORED", storage });
-	rec = await built.buildRecord(a, "1.2.0", {}, new Date("2026-11-24T19:00:00Z"));
+	assert.equal(rec.upToDateAt, "2026-11-24T19:00:00.000Z");
+	rec = await built.buildRecord(app(trashOn(), { syncStatus: "ERRORED", storage }), "1.3.0", {}, new Date("2026-11-24T20:00:00Z"));
 	assert.equal(rec.sync.state, "stopped");
-	assert.equal(rec.upToDateAt, "2026-11-24T18:00:00.000Z");
-	rec = await built.buildRecord(app(trashOn()), "1.2.0", {}, new Date());
+	assert.equal(rec.upToDateAt, "2026-11-24T18:00:00.000Z");   // the record of 19:00 was built and never sent
+	rec = await built.buildRecord(app(trashOn()), "1.3.0", {}, new Date());
 	assert.equal(rec.upToDateAt, null);
+});
+
+test("offline it reads up to date, and that time is never told later", async () => {
+	const { d, puts, is } = device("PAUSED");
+	const takes = server.answer, t = Date.parse("2026-12-31T08:00:00Z");
+	await d.sample(t);
+	server.answer = () => { throw new Error("offline"); };
+	for (let n = 30; n < 3600; n += 30) await d.sample(t + n * S);
+	server.answer = takes;
+	is("CONNECTED");                                          // the server is back, and what was written meanwhile goes up
+	await d.sample(t + 3598 * S);
+	await d.write(t + 3600 * S);
+	assert.deepEqual(puts.map((r) => [r.sync.state, r.upToDateAt]), [["idle", "2026-12-31T08:00:00.000Z"],
+		["busy", "2026-12-31T08:00:00.000Z"]]);
+	is("PAUSED");
+	await d.sample(t + 3660 * S);
+	assert.equal(puts.at(-1).upToDateAt, "2026-12-31T09:01:00.000Z");
 });
 
 test("the device id is made once and kept", () => {
@@ -105,7 +122,6 @@ function device(syncStatus, more = {}) {
 	return { d: new built.DeviceStatus(a, "1.3.0", () => ({})), puts, is: (s) => { stats.syncStatus = s; },
 		sent: (n) => { stats.lastSyncPushSeq = n; } };
 }
-const S = 1000;
 
 test("a phone opened for a few seconds tells that it is up to date, once, the moment the sync is through", async () => {
 	const { d, puts, is } = device("CONNECTED");

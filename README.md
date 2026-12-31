@@ -81,6 +81,8 @@ the device name LiveSync knows it by, the platform, the plugin and LiveSync vers
 when LiveSync last read "Up to date" on this device, where Obsidian puts a deleted file here, which of this plugin's
 switches are on, and how many files, notes and folders the vault's `.trash` folder holds. Counts only, never a file
 name.
+The time it was last up to date is kept only when the server took the record that says it: LiveSync reads "Up to
+date" also while the server is away.
 
 Where a deleted file goes is Obsidian's own setting (Settings > Files and links > Deleted files, `trashOption` in
 `.obsidian/app.json`): "system" moves it to the system trash, "local" to the vault's `.trash` folder, "none" deletes
