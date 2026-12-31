@@ -94,15 +94,16 @@ test("nothing is sent while LiveSync is not ready, or for a remote that is not C
 // ------------------------------------------------------------------------------------------- when it is written
 
 /** A device whose sync status can be set, on a server that takes everything; `puts` are the records it wrote. */
-function device(syncStatus) {
-	const a = app(trashOn(), { syncStatus }), puts = [];
+function device(syncStatus, more = {}) {
+	const a = app(trashOn(), { syncStatus, ...more }), puts = [];
 	server.answer = (req) => {
 		if (req.method === "GET") return { status: 404, json: {} };
 		puts.push(JSON.parse(req.body));
 		return { status: 201, json: {} };
 	};
 	const stats = a.plugins.plugins["obsidian-livesync"].core.services.replicator.replicationStatics.value;
-	return { d: new built.DeviceStatus(a, "1.3.0", () => ({})), puts, is: (s) => { stats.syncStatus = s; } };
+	return { d: new built.DeviceStatus(a, "1.3.0", () => ({})), puts, is: (s) => { stats.syncStatus = s; },
+		sent: (n) => { stats.lastSyncPushSeq = n; } };
 }
 const S = 1000;
 
@@ -143,6 +144,31 @@ test("what is still owed is written when Obsidian goes to the background, and co
 	await d.turned(false, 3600 * S);
 	await d.sample(3602 * S);
 	assert.equal(puts.length, 3);
+});
+
+test("a sync too short to be seen between two looks is told all the same", async () => {
+	const { d, puts, sent } = device("PAUSED");
+	await d.sample(0);
+	assert.equal(puts.length, 1);
+	sent(7);
+	await d.sample(40 * S);
+	assert.equal(puts.length, 2);
+	await d.sample(80 * S);                                  // nothing moved
+	assert.equal(puts.length, 2);
+	sent(8);
+	await d.turned(true, 81 * S);                            // synced and put away before the next look
+	assert.equal(puts.length, 3);
+});
+
+test("before LiveSync is ready its state counts for nothing", async () => {
+	const storage = {};
+	const { d, puts } = device("PAUSED", { ready: false, storage });
+	await d.sample(0);
+	assert.equal(puts.length, 0);
+	assert.equal(storage["quiet-ui-up-to-date-at"], undefined);
+	d.app.plugins.plugins["obsidian-livesync"].core.services.appLifecycle.isReady = () => true;
+	await d.sample(2 * S);                                   // told at once, not 30 seconds after the first look
+	assert.equal(puts.length, 1);
 });
 
 test("a record the server did not take is written again", async () => {

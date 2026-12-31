@@ -18,7 +18,9 @@ import { readSyncState } from "./syncState";
  * purpose, and their names must not travel back to it.
  *
  * Every 2 seconds it reads LiveSync's state the way the status dot does and remembers the last time it read
- * "Up to date". It writes the record the first time it reads that after Obsidian started, came back to the front or
+ * "Up to date". One note is synced in about 0.1 seconds, between two looks, so a sync is also told by LiveSync's
+ * counters having moved since the last look. Before LiveSync is ready nothing counts: until its settings are loaded
+ * its state reads as up to date. It writes the record the first time it reads that after Obsidian started, came back to the front or
  * synced something, so that a phone opened for a few seconds tells it too; at most every 30 seconds. What is still
  * unwritten when Obsidian goes to the background is written then. Besides that, 20 seconds after the start and
  * every 10 minutes, whatever the state is.
@@ -159,6 +161,8 @@ export class DeviceStatus extends Component {
 	/** Whether something was synced, or may have been, since the last record that said "Up to date". */
 	private owed = true;
 	private triedAt = -Infinity;
+	/** LiveSync's sync counters at the last look. */
+	private activity: number | undefined;
 	lastWrite: { written: boolean; why: string } | null = null;
 
 	constructor(
@@ -179,18 +183,25 @@ export class DeviceStatus extends Component {
 		});
 	}
 
+	/** Whether LiveSync reads "Up to date" now; notes a sync going on, or one that came and went since the last look. */
+	private look(): boolean {
+		const { state, activity } = readSyncState(this.app);
+		const idle = state === "idle" && !whyNotReady(liveSyncServices(this.app));
+		if (!idle || activity !== this.activity) this.owed = true;
+		this.activity = activity;
+		return idle;
+	}
+
 	/** Remembers the last time LiveSync read "Up to date", and tells the server the first time after a sync. */
 	async sample(now = Date.now()): Promise<void> {
-		if (readSyncState(this.app).state !== "idle") {
-			this.owed = true;
-			return;
-		}
+		if (!this.look()) return;
 		this.app.saveLocalStorage(UP_TO_DATE_KEY, new Date(now).toISOString());
 		if (this.owed && now - this.triedAt >= WRITE_GAP_MS) await this.write(now);
 	}
 
 	/** Obsidian went to the background (`away`), where nothing runs any more, or came back. */
 	async turned(away: boolean, now = Date.now()): Promise<void> {
+		this.look();
 		if (!away) this.owed = true;
 		else if (this.owed) await this.write(now);
 	}
